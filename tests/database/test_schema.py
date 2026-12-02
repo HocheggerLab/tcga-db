@@ -23,6 +23,7 @@ from tcga_db.database.schema import (
     drop_all_tables,
     get_current_schema_version,
 )
+from tcga_db.duckdb_compat import fetch_one
 
 
 @pytest.fixture(autouse=True)
@@ -275,9 +276,9 @@ class TestSamplesTable:
             """
         )
 
-        result = db.execute(
-            "SELECT sample_id, patient_id, is_tumour FROM samples"
-        ).fetchone()
+        result = fetch_one(
+            db.execute("SELECT sample_id, patient_id, is_tumour FROM samples")
+        )
         assert result == ("TCGA-A7-A13E-01A", "TCGA-A7-A13E", True)
 
     def test_gtex_sample_with_null_patient(self) -> None:
@@ -299,9 +300,11 @@ class TestSamplesTable:
             """
         )
 
-        result = db.execute(
-            "SELECT sample_id, patient_id, source_study FROM samples"
-        ).fetchone()
+        result = fetch_one(
+            db.execute(
+                "SELECT sample_id, patient_id, source_study FROM samples"
+            )
+        )
         assert result == (
             "GTEX-1117F-0226-SM-5GZZ7",
             None,
@@ -338,9 +341,11 @@ class TestSurvivalTable:
             """
         )
 
-        result = db.execute(
-            "SELECT os_time, os_event, dfi_time, pfi_event FROM survival"
-        ).fetchone()
+        result = fetch_one(
+            db.execute(
+                "SELECT os_time, os_event, dfi_time, pfi_event FROM survival"
+            )
+        )
         assert result == (1500.0, False, None, True)
 
 
@@ -367,7 +372,7 @@ class TestTissueMappingTable:
             """
         )
 
-        result = db.execute("SELECT COUNT(*) FROM tissue_mapping").fetchone()
+        result = fetch_one(db.execute("SELECT COUNT(*) FROM tissue_mapping"))
         assert result == (3,)
 
     def test_tissue_mapping_duplicate_raises(self) -> None:

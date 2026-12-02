@@ -191,12 +191,17 @@ class DatabaseSettings(BaseModel):
             v.parent.mkdir(parents=True, exist_ok=True)
         return v
 
+    @property
+    def data_dir(self) -> Path:
+        """Directory holding the database, its Parquet files and tmp/."""
+        return self.path.parent
+
 
 class XenaSettings(BaseModel):
     """Xena Toil Hub download configuration."""
 
     base_url: str = Field(
-        default="https://toil-xena-hub.s3.us-east-1.amazonaws.com/download",
+        default="https://toil.xenahubs.net/download",
         description="Base URL for Xena Toil Hub downloads",
     )
     cache_dir: Path = Field(

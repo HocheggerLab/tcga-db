@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from tcga_db.duckdb_compat import fetch_row
+
 from ...config import get_logger
 from ..base import BaseProcessor, ProcessingResult
 
@@ -55,7 +57,10 @@ class ExpressionWideProcessor(BaseProcessor):
 
     def _get_parquet_path(self) -> Path:
         """Path to the wide Parquet file for this expression type."""
-        return Path(f"data/{self.get_table_name()}.parquet")
+        return (
+            self.settings.database.data_dir
+            / f"{self.get_table_name()}.parquet"
+        )
 
     def _get_protein_coding_genes(self) -> list[str]:
         result = self.db_manager.execute(
@@ -80,7 +85,7 @@ class ExpressionWideProcessor(BaseProcessor):
             result = self.db_manager.execute(
                 f"SELECT COUNT(*) FROM read_parquet('{parquet}')"
             )
-            return result.fetchone()[0]
+            return fetch_row(result)[0]
         return 0
 
     def process_file(
@@ -213,9 +218,9 @@ class ExpressionWideProcessor(BaseProcessor):
                 """
             )
 
-            chunk_count = self.db_manager.execute(
-                "SELECT COUNT(*) FROM expression_long"
-            ).fetchone()[0]
+            chunk_count = fetch_row(
+                self.db_manager.execute("SELECT COUNT(*) FROM expression_long")
+            )[0]
             self.logger.info("  Cumulative long rows: %d", chunk_count)
             total_rows = chunk_count
 
@@ -229,7 +234,7 @@ class ExpressionWideProcessor(BaseProcessor):
         warnings.append(f"Loaded {len(actual_genes)} protein-coding genes")
 
         # Export long table to Parquet for pivoting
-        tmp_dir = Path(f"data/tmp/{table_name}")
+        tmp_dir = self.settings.database.data_dir / "tmp" / table_name
         tmp_dir.mkdir(parents=True, exist_ok=True)
         long_parquet = tmp_dir / "long.parquet"
 

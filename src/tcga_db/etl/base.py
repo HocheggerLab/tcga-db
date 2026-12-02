@@ -10,6 +10,8 @@ from typing import Any
 
 import pandas as pd
 
+from tcga_db.duckdb_compat import fetch_one
+
 from ..config import get_logger, get_settings
 from ..database.connection import get_db_manager
 
@@ -226,7 +228,7 @@ class BaseProcessor(ABC):
         result = self.db_manager.execute(
             f"SELECT COUNT(*) FROM {table_name}"  # noqa: S608
         )
-        row = result.fetchone()
+        row = fetch_one(result)
         return int(row[0]) if row else 0
 
     def insert_batch(self, df: pd.DataFrame) -> tuple[int, int]:

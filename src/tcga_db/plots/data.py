@@ -20,6 +20,8 @@ import duckdb
 import numpy as np
 import pandas as pd
 
+from tcga_db.duckdb_compat import fetch_one
+
 # Mapping from samples.detailed_category → TCGA cancer type code.
 # Covers all 33 TCGA cancer types as stored in the Toil phenotype file.
 DISEASE_TO_CODE: dict[str, str] = {
@@ -105,16 +107,18 @@ def resolve_gene(
         ValueError: If the gene cannot be found.
     """
     with _connect(db_path) as con:
-        row = con.execute(
-            """
+        row = fetch_one(
+            con.execute(
+                """
             SELECT gene_id, gene_symbol
             FROM genes
             WHERE is_protein_coding = TRUE
               AND (gene_symbol = ? OR gene_id = ?)
             LIMIT 1
             """,
-            [query, query],
-        ).fetchone()
+                [query, query],
+            )
+        )
 
     if row is None:
         raise ValueError(

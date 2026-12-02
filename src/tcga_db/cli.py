@@ -1,10 +1,10 @@
 """CLI interface for tcga-db."""
 
-from pathlib import Path
-
 import click
 from rich.console import Console
 from rich.table import Table
+
+from tcga_db.duckdb_compat import fetch_row
 
 from .config import get_logger, get_settings
 from .database.connection import get_db_manager
@@ -331,10 +331,11 @@ def status() -> None:
     table.add_column("Rows", justify="right")
 
     # Check for Parquet-backed wide tables (expression + copy number)
+    data_dir = db.settings.database.data_dir
     parquet_tables = {
-        "expression_counts_wide": Path("data/expression_counts_wide.parquet"),
-        "expression_tpm_wide": Path("data/expression_tpm_wide.parquet"),
-        "copy_number_wide": Path("data/copy_number_wide.parquet"),
+        "expression_counts_wide": data_dir / "expression_counts_wide.parquet",
+        "expression_tpm_wide": data_dir / "expression_tpm_wide.parquet",
+        "copy_number_wide": data_dir / "copy_number_wide.parquet",
     }
 
     for name in schema.get_creation_order():
@@ -342,15 +343,17 @@ def status() -> None:
         if ts is None:
             continue
         if name in parquet_tables and parquet_tables[name].exists():
-            count = db.execute(
-                f"SELECT COUNT(*) FROM read_parquet("
-                f"'{parquet_tables[name].resolve()}')"
-            ).fetchone()[0]
+            count = fetch_row(
+                db.execute(
+                    f"SELECT COUNT(*) FROM read_parquet("
+                    f"'{parquet_tables[name].resolve()}')"
+                )
+            )[0]
             table.add_row(
                 name, ts.table_type.value + " (parquet)", f"{count:,}"
             )
         elif db.table_exists(name):
-            count = db.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+            count = fetch_row(db.execute(f"SELECT COUNT(*) FROM {name}"))[0]
             table.add_row(name, ts.table_type.value, f"{count:,}")
         else:
             table.add_row(name, ts.table_type.value, "[dim]—[/dim]")

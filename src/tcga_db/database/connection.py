@@ -9,6 +9,8 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from tcga_db.duckdb_compat import fetch_row
+
 from ..config import get_logger, get_settings
 
 logger = get_logger(__name__)
@@ -57,9 +59,7 @@ class DatabaseManager:
 
             # Set temp directory for spill-to-disk on large operations
             if not self.settings.database.memory:
-                from pathlib import Path
-
-                tmp_dir = Path("data/tmp")
+                tmp_dir = self.settings.database.data_dir / "tmp"
                 tmp_dir.mkdir(parents=True, exist_ok=True)
                 self._connection.execute(f"SET temp_directory = '{tmp_dir}'")
 
@@ -129,7 +129,7 @@ class DatabaseManager:
         WHERE table_name = ?
         """
         result = self.execute(query, [table_name])
-        return bool(result.fetchone()[0] > 0)
+        return bool(fetch_row(result)[0] > 0)
 
     def get_table_info(self, table_name: str) -> list[Any]:
         """Get information about table columns.

@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from tcga_db.duckdb_compat import fetch_one
+
 from ..config import get_logger
 from .connection import get_db_manager
 
@@ -512,7 +514,7 @@ def get_current_schema_version() -> str | None:
             "SELECT version FROM schema_version "
             "ORDER BY applied_at DESC LIMIT 1"
         )
-        row = result.fetchone()
+        row = fetch_one(result)
         return row[0] if row else None
     except (OSError, RuntimeError) as e:
         logger.error("Failed to get schema version: %s", e)

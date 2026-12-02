@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from tcga_db.duckdb_compat import fetch_row
+
 from ...config import get_logger
 from ..base import BaseProcessor, ProcessingResult
 
@@ -66,7 +68,7 @@ class CopyNumberWideProcessor(BaseProcessor):
 
     def _get_parquet_path(self) -> Path:
         """Path to the wide Parquet output file."""
-        return Path("data/copy_number_wide.parquet")
+        return self.settings.database.data_dir / "copy_number_wide.parquet"
 
     def _get_protein_coding_gene_symbols(self) -> dict[str, str]:
         """Return {gene_symbol: gene_id} for protein-coding genes.
@@ -118,7 +120,7 @@ class CopyNumberWideProcessor(BaseProcessor):
             result = self.db_manager.execute(
                 f"SELECT COUNT(*) FROM read_parquet('{parquet}')"
             )
-            return result.fetchone()[0]  # type: ignore[index]
+            return fetch_row(result)[0]  # type: ignore[index]
         return 0
 
     # ------------------------------------------------------------------
@@ -278,9 +280,9 @@ class CopyNumberWideProcessor(BaseProcessor):
                 """
             )
 
-            total_rows = self.db_manager.execute(
-                "SELECT COUNT(*) FROM cn_long"
-            ).fetchone()[0]  # type: ignore[index]
+            total_rows = fetch_row(
+                self.db_manager.execute("SELECT COUNT(*) FROM cn_long")
+            )[0]  # type: ignore[index]
             self.logger.info("  Cumulative long rows: %d", total_rows)
 
         self.logger.info("Total long format rows: %d", total_rows)
@@ -294,7 +296,7 @@ class CopyNumberWideProcessor(BaseProcessor):
         warnings.append(f"Matched {len(actual_genes)} protein-coding genes")
 
         # Export long → Parquet
-        tmp_dir = Path(f"data/tmp/{table_name}")
+        tmp_dir = self.settings.database.data_dir / "tmp" / table_name
         tmp_dir.mkdir(parents=True, exist_ok=True)
         long_parquet = tmp_dir / "long.parquet"
 
