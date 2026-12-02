@@ -20,7 +20,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from tcga_db.duckdb_compat import fetch_one
+from tcga_db.duckdb_compat import fetch_one, query_pandas
 
 # Mapping from samples.detailed_category → TCGA cancer type code.
 # Covers all 33 TCGA cancer types as stored in the Toil phenotype file.
@@ -230,7 +230,7 @@ def get_gene_expression(
 
     with _connect(db_path) as con:
         try:
-            df = con.execute(sql, params or None).df()
+            df = query_pandas(con, sql, params or None)
         except duckdb.CatalogException as exc:
             raise KeyError(
                 f"Gene ID {gene_id!r} not found as a column in {table}. "
@@ -325,7 +325,7 @@ def get_survival_data(
     """
 
     with _connect(db_path) as con:
-        df = con.execute(sql, params or None).df()
+        df = query_pandas(con, sql, params or None)
 
     df["tpm"] = _log2_tpm_to_tpm(df["raw_stored"])
     df["log2_tpm"] = np.log2(df["tpm"] + 1.0)
@@ -349,6 +349,6 @@ def get_tissue_mapping(db_path: str | Path) -> pd.DataFrame:
         ``primary_site_normalised``, ``description``.
     """
     with _connect(db_path) as con:
-        return con.execute(
-            "SELECT * FROM tissue_mapping ORDER BY tcga_cancer_type"
-        ).df()
+        return query_pandas(
+            con, "SELECT * FROM tissue_mapping ORDER BY tcga_cancer_type"
+        )

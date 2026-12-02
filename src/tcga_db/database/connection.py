@@ -9,7 +9,7 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-from tcga_db.duckdb_compat import fetch_row
+from tcga_db.duckdb_compat import fetch_row, query_pandas
 
 from ..config import get_logger, get_settings
 
@@ -111,8 +111,7 @@ class DatabaseManager:
         Returns:
             DataFrame with query results.
         """
-        result = self.execute(query, parameters)
-        return result.df()
+        return query_pandas(self.connect(), query, parameters)
 
     def table_exists(self, table_name: str) -> bool:
         """Check if a table exists in the database.

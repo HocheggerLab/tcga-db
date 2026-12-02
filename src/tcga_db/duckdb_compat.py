@@ -6,9 +6,12 @@ connection refuses any other work. ``fetchone()`` alone never reaches
 the end, so every single-row read goes through :func:`fetch_one`.
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import duckdb
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def fetch_one(result: duckdb.DuckDBPyConnection) -> tuple[Any, ...] | None:
@@ -38,3 +41,30 @@ def fetch_row(result: duckdb.DuckDBPyConnection) -> tuple[Any, ...]:
     row = fetch_one(result)
     assert row is not None, "query returned no rows"
     return row
+
+
+def query_pandas(
+    con: duckdb.DuckDBPyConnection,
+    sql: str,
+    params: list[Any] | dict[str, Any] | None = None,
+) -> "pd.DataFrame":
+    """Run a query and return a pandas DataFrame via Arrow.
+
+    ``con.execute(sql).df()`` segfaults intermittently (about 2 runs in 3)
+    when converting multi-million-row results with VARCHAR columns under
+    pandas 3.0, on both DuckDB 1.5.x and 2.0.1. Going through Arrow, so
+    that pyarrow builds the DataFrame, was clean in every trial.
+
+    Args:
+        con: Open DuckDB connection.
+        sql: Query to run.
+        params: Optional positional or named parameters.
+
+    Returns:
+        The full result as a DataFrame.
+    """
+    relation = con.sql(sql, params=params) if params else con.sql(sql)
+    arrow = relation.arrow()
+    # 2.0 returns a RecordBatchReader, 1.x a Table.
+    table = arrow.read_all() if hasattr(arrow, "read_all") else arrow
+    return table.to_pandas()

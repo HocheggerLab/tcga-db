@@ -262,10 +262,10 @@ class ExpressionWideProcessor(BaseProcessor):
             batch_samples = sample_list[i : i + batch_size]
             placeholders = ", ".join(f"'{s}'" for s in batch_samples)
 
-            batch_df = self.db_manager.execute(
+            batch_df = self.db_manager.fetch_df(
                 f"SELECT * FROM read_parquet('{long_parquet}') "
                 f"WHERE sample_id IN ({placeholders})"
-            ).df()
+            )
 
             wide = batch_df.pivot(
                 index="sample_id", columns="gene_id", values="value"
