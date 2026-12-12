@@ -5,6 +5,12 @@ Quick start::
     from tcga_db.plots import analyse_gene
 
     results = analyse_gene("TP53", db_path="data/tcga.duckdb")
+
+Over the lab Quack service, pass a :class:`Remote` instead of a path::
+
+    con = duckdb.connect()
+    con.sql("ATTACH 'quack:ls902663.tail27bcd0.ts.net:9443' AS lab")
+    results = analyse_gene("TP53", db_path=Remote(con, "lab.tcga.main"))
     results["expression_fig"].savefig("TP53_expression.png", bbox_inches="tight")
 
 Layers:
@@ -18,6 +24,8 @@ Layers:
 
 from .analyse import analyse_gene
 from .data import (
+    DbSource,
+    Remote,
     get_gene_expression,
     get_survival_data,
     get_tissue_mapping,
@@ -26,6 +34,8 @@ from .data import (
 from .stats import run_differential_expression, run_survival_analysis
 
 __all__ = [
+    "DbSource",
+    "Remote",
     "analyse_gene",
     "get_gene_expression",
     "get_survival_data",

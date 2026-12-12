@@ -14,7 +14,12 @@ from typing import TYPE_CHECKING
 
 import matplotlib.pyplot as plt
 
-from .data import get_gene_expression, get_survival_data, resolve_gene
+from .data import (
+    DbSource,
+    get_gene_expression,
+    get_survival_data,
+    resolve_gene,
+)
 from .expression import plot_pan_cancer_expression
 from .stats import run_differential_expression, run_survival_analysis
 from .survival import plot_survival_panels
@@ -33,7 +38,7 @@ _ENDPOINT_LABELS: dict[str, str] = {
 
 def analyse_gene(
     gene: str,
-    db_path: str | Path = "data/tcga.duckdb",
+    db_path: DbSource = "data/tcga.duckdb",
     cancer_types: list[str] | None = None,
     survival_endpoint: str = "os",
     output_dir: str | Path | None = None,
@@ -55,7 +60,8 @@ def analyse_gene(
     Args:
         gene: Hugo gene symbol (e.g. ``"BRCA1"``) or unversioned Ensembl
             ID (e.g. ``"ENSG00000012048"``).
-        db_path: Path to the ``tcga.duckdb`` file.
+        db_path: Path to the ``tcga.duckdb`` file, or an open connection
+            whose search_path finds the tcga tables (e.g. over Quack).
         cancer_types: Optional list of TCGA cancer type codes to restrict
             analysis.  ``None`` includes all types with GTEx-matched tissue.
         survival_endpoint: One of ``"os"``, ``"dss"``, ``"dfi"``,
@@ -84,9 +90,10 @@ def analyse_gene(
     Raises:
         ValueError: If the gene is not found or the endpoint is invalid.
     """
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"Database not found: {db_path}")
+    if isinstance(db_path, (str, Path)):
+        db_path = Path(db_path)
+        if not db_path.exists():
+            raise FileNotFoundError(f"Database not found: {db_path}")
 
     # ── Resolve gene ───────────────────────────────────────────────────
     gene_id, gene_symbol = resolve_gene(gene, db_path)

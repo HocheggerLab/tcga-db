@@ -7,6 +7,21 @@ recompute format).  The functions here back-transform to raw TPM, so that
 calling code always works with real TPM values and can apply whatever
 log-transform it prefers (plot layer uses log2(TPM + 1) by convention).
 
+Every query function takes ``db_path``, which is one of:
+
+* a path to a local ``tcga.duckdb`` file, opened read-only for the call;
+* an open DuckDB connection with the tcga tables in its default schema;
+* a :class:`Remote`, i.e. a connection plus the qualified schema the tables
+  live in, e.g. ``Remote(con, "lab.tcga.main")`` after
+  ``ATTACH 'quack:host:port' AS lab``.
+
+Connections are used as-is and left open. Remote tables must be referenced by
+their qualified name rather than through ``search_path``: Quack only pushes a
+multi-table query (join, union, subquery) down to the server when every table
+is qualified, and otherwise fails with "Multiple streaming scans". Quack also
+forwards only the SQL text, not bound parameters, so for a :class:`Remote`
+the parameter values are rendered into the SQL as escaped DuckDB literals.
+
 Example:
     >>> db = "data/tcga.duckdb"
     >>> gene_id, symbol = resolve_gene("BRCA1", db)
@@ -14,6 +29,9 @@ Example:
     >>> df.head()
 """
 
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
@@ -61,16 +79,91 @@ DISEASE_TO_CODE: dict[str, str] = {
 }
 
 
-def _connect(db_path: str | Path) -> duckdb.DuckDBPyConnection:
-    """Open a read-only DuckDB connection.
+@dataclass(frozen=True)
+class Remote:
+    """An open connection plus the qualified schema holding the tcga tables.
+
+    Attributes:
+        con: Open DuckDB connection, e.g. one that has ATTACHed the lab
+            Quack service.
+        schema: Qualified schema of the tcga tables, e.g. ``"lab.tcga.main"``.
+    """
+
+    con: duckdb.DuckDBPyConnection
+    schema: str = "lab.tcga.main"
+
+
+DbSource = str | Path | duckdb.DuckDBPyConnection | Remote
+"""A ``tcga.duckdb`` path, an open connection, or a :class:`Remote`."""
+
+
+def _prefix(db_path: DbSource) -> str:
+    """Return the prefix to put before every table name.
 
     Args:
-        db_path: Path to the ``.duckdb`` file.
+        db_path: Where the tcga tables are (see :data:`DbSource`).
 
     Returns:
-        Open DuckDB connection.
+        ``"<schema>."`` for a :class:`Remote`, otherwise ``""``.
     """
-    return duckdb.connect(str(db_path), read_only=True)
+    return f"{db_path.schema}." if isinstance(db_path, Remote) else ""
+
+
+def _bind(
+    db_path: DbSource, sql: str, params: list[str] | None
+) -> tuple[str, list[str] | None]:
+    """Prepare a parameterised query for where it will run.
+
+    Args:
+        db_path: Where the tcga tables are (see :data:`DbSource`).
+        sql: Query whose only ``?`` characters are parameter placeholders.
+        params: Values for the placeholders, in order, or ``None``.
+
+    Returns:
+        ``(sql, params)`` unchanged for a local source. For a :class:`Remote`,
+        the SQL with each ``?`` replaced by the value as a DuckDB literal, and
+        ``None`` for params.
+
+    Raises:
+        ValueError: If the number of placeholders and values differ.
+    """
+    if not isinstance(db_path, Remote) or params is None:
+        return sql, params
+    pieces = sql.split("?")
+    if len(pieces) != len(params) + 1:
+        raise ValueError(
+            f"{len(pieces) - 1} placeholders but {len(params)} parameters"
+        )
+    literals = [str(duckdb.ConstantExpression(value)) for value in params]
+    inlined = pieces[0] + "".join(
+        lit + rest for lit, rest in zip(literals, pieces[1:], strict=True)
+    )
+    return inlined, None
+
+
+@contextmanager
+def _connect(db_path: DbSource) -> Generator[duckdb.DuckDBPyConnection]:
+    """Yield a connection for one query function.
+
+    Args:
+        db_path: Path to the ``.duckdb`` file, opened read-only and closed
+            on exit; an open connection, yielded unchanged and left open; or
+            a :class:`Remote`, whose connection is likewise left open.
+
+    Yields:
+        DuckDB connection.
+    """
+    if isinstance(db_path, Remote):
+        yield db_path.con
+        return
+    if isinstance(db_path, duckdb.DuckDBPyConnection):
+        yield db_path
+        return
+    con = duckdb.connect(str(db_path), read_only=True)
+    try:
+        yield con
+    finally:
+        con.close()
 
 
 def _log2_tpm_to_tpm(values: pd.Series) -> pd.Series:
@@ -87,7 +180,7 @@ def _log2_tpm_to_tpm(values: pd.Series) -> pd.Series:
 
 def resolve_gene(
     query: str,
-    db_path: str | Path,
+    db_path: DbSource,
 ) -> tuple[str, str]:
     """Resolve a gene symbol or Ensembl ID to ``(gene_id, gene_symbol)``.
 
@@ -97,7 +190,8 @@ def resolve_gene(
 
     Args:
         query: Gene symbol or Ensembl gene ID.
-        db_path: Path to the ``.duckdb`` file.
+        db_path: Path to the ``.duckdb`` file, or an open connection
+            (see the module docstring).
 
     Returns:
         Tuple of ``(gene_id, gene_symbol)`` where ``gene_id`` is the
@@ -106,19 +200,20 @@ def resolve_gene(
     Raises:
         ValueError: If the gene cannot be found.
     """
-    with _connect(db_path) as con:
-        row = fetch_one(
-            con.execute(
-                """
+    p = _prefix(db_path)
+    sql, params = _bind(
+        db_path,
+        f"""
             SELECT gene_id, gene_symbol
-            FROM genes
+            FROM {p}genes
             WHERE is_protein_coding = TRUE
               AND (gene_symbol = ? OR gene_id = ?)
             LIMIT 1
             """,
-                [query, query],
-            )
-        )
+        [query, query],
+    )
+    with _connect(db_path) as con:
+        row = fetch_one(con.execute(sql, params))
 
     if row is None:
         raise ValueError(
@@ -130,7 +225,7 @@ def resolve_gene(
 
 def get_gene_expression(
     gene_id: str,
-    db_path: str | Path,
+    db_path: DbSource,
     expression_type: str = "tpm",
     cancer_types: list[str] | None = None,
 ) -> pd.DataFrame:
@@ -145,7 +240,8 @@ def get_gene_expression(
     Args:
         gene_id: Unversioned Ensembl ID (e.g. ``"ENSG00000012048"``).
             Use :func:`resolve_gene` to obtain this from a symbol.
-        db_path: Path to the ``.duckdb`` file.
+        db_path: Path to the ``.duckdb`` file, or an open connection
+            (see the module docstring).
         expression_type: ``"tpm"`` or ``"counts"``.  Defaults to ``"tpm"``.
         cancer_types: Optional list of TCGA cancer type codes (e.g.
             ``["BRCA", "LUAD"]``) to restrict results.  If ``None``, all
@@ -164,7 +260,8 @@ def get_gene_expression(
         raise ValueError(
             f"expression_type must be 'tpm' or 'counts', got {expression_type!r}"
         )
-    table = (
+    p = _prefix(db_path)
+    table = p + (
         "expression_tpm_wide"
         if expression_type == "tpm"
         else "expression_counts_wide"
@@ -201,7 +298,7 @@ def get_gene_expression(
             s.sample_type_code,
             e.{col}                AS raw_stored
         FROM {table} e
-        JOIN samples s USING (sample_id)
+        JOIN {p}samples s USING (sample_id)
         JOIN disease_codes dc ON s.detailed_category = dc.disease
         WHERE s.source_study = 'TCGA'
           AND e.{col} IS NOT NULL
@@ -220,18 +317,19 @@ def get_gene_expression(
             s.sample_type_code,
             e.{col}                AS raw_stored
         FROM {table} e
-        JOIN samples s USING (sample_id)
-        JOIN tissue_mapping tm
+        JOIN {p}samples s USING (sample_id)
+        JOIN {p}tissue_mapping tm
           ON s.primary_site_normalised = tm.primary_site_normalised
         WHERE s.source_study = 'GTEx'
           AND e.{col} IS NOT NULL
           {cancer_filter_gtex}
     """
 
+    sql, bound = _bind(db_path, sql, params or None)
     with _connect(db_path) as con:
         try:
-            df = query_pandas(con, sql, params or None)
-        except duckdb.CatalogException as exc:
+            df = query_pandas(con, sql, bound)
+        except (duckdb.CatalogException, duckdb.BinderException) as exc:
             raise KeyError(
                 f"Gene ID {gene_id!r} not found as a column in {table}. "
                 "Ensure gene_id is a protein-coding Ensembl ID present in "
@@ -249,7 +347,7 @@ def get_gene_expression(
 
 def get_survival_data(
     gene_id: str,
-    db_path: str | Path,
+    db_path: DbSource,
     cancer_types: list[str] | None = None,
     endpoint: str = "os",
 ) -> pd.DataFrame:
@@ -261,7 +359,8 @@ def get_survival_data(
 
     Args:
         gene_id: Unversioned Ensembl ID.
-        db_path: Path to the ``.duckdb`` file.
+        db_path: Path to the ``.duckdb`` file, or an open connection
+            (see the module docstring).
         cancer_types: Optional list of TCGA cancer type codes to restrict.
         endpoint: Survival endpoint — one of ``"os"``, ``"dss"``,
             ``"dfi"``, ``"pfi"``.  Defaults to ``"os"``.
@@ -302,6 +401,7 @@ def get_survival_data(
         params = list(cancer_types)
 
     col = f'"{gene_id}"'
+    p = _prefix(db_path)
     sql = f"""
         WITH disease_codes(disease, tcga_code) AS (
             VALUES {map_rows}
@@ -312,10 +412,10 @@ def get_survival_data(
             e.{col}              AS raw_stored,
             sv.{time_col}        AS time,
             sv.{event_col}       AS event
-        FROM expression_tpm_wide e
-        JOIN samples s USING (sample_id)
+        FROM {p}expression_tpm_wide e
+        JOIN {p}samples s USING (sample_id)
         JOIN disease_codes dc ON s.detailed_category = dc.disease
-        JOIN survival sv ON s.patient_id = sv.patient_id
+        JOIN {p}survival sv ON s.patient_id = sv.patient_id
         WHERE s.sample_type_code = '01'
           AND s.source_study = 'TCGA'
           AND e.{col} IS NOT NULL
@@ -324,8 +424,9 @@ def get_survival_data(
           {cancer_filter}
     """
 
+    sql, bound = _bind(db_path, sql, params or None)
     with _connect(db_path) as con:
-        df = query_pandas(con, sql, params or None)
+        df = query_pandas(con, sql, bound)
 
     df["tpm"] = _log2_tpm_to_tpm(df["raw_stored"])
     df["log2_tpm"] = np.log2(df["tpm"] + 1.0)
@@ -338,17 +439,19 @@ def get_survival_data(
     return df
 
 
-def get_tissue_mapping(db_path: str | Path) -> pd.DataFrame:
+def get_tissue_mapping(db_path: DbSource) -> pd.DataFrame:
     """Return the full tissue_mapping table.
 
     Args:
-        db_path: Path to the ``.duckdb`` file.
+        db_path: Path to the ``.duckdb`` file, or an open connection
+            (see the module docstring).
 
     Returns:
         DataFrame with columns ``tcga_cancer_type``, ``gtex_tissue``,
         ``primary_site_normalised``, ``description``.
     """
+    p = _prefix(db_path)
     with _connect(db_path) as con:
         return query_pandas(
-            con, "SELECT * FROM tissue_mapping ORDER BY tcga_cancer_type"
+            con, f"SELECT * FROM {p}tissue_mapping ORDER BY tcga_cancer_type"
         )
