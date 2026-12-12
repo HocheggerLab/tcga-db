@@ -30,7 +30,7 @@ Needs [uv](https://docs.astral.sh/uv/) and about 20 GB of disk (3 GB of
 downloads, 16 GB once loaded).
 
 ```bash
-git clone https://github.com/Helfrid/tcga-db.git
+git clone https://github.com/HocheggerLab/tcga-db.git
 cd tcga-db
 uv sync
 uv run tcga-db init              # create the schema
